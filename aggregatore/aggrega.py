@@ -242,6 +242,26 @@ def pause_raccolta(eventi, start: dt.datetime, end: dt.datetime) -> list:
     return [(a, b) for a, b in out if b > a]
 
 
+def periodi_raccolta(eventi, end: dt.datetime) -> list | None:
+    """Periodi [avvio_raccolta, fine_raccolta) della raccolta (collector e consuntivo scrivono sempre «avvio_raccolta»
+    a «Avvia giornata»/«Riprendi»), estremi inclusi. None se nel raw non c'è nessun «avvio_raccolta» (formati M1 / dati di prova):
+    in quel caso non si filtra nulla. Un periodo non chiuso arriva alla fine della giornata."""
+    ev = sorted((e.ts, e.evento) for e in eventi
+                if e.tipo == "sessione" and e.evento in ("avvio_raccolta", "fine_raccolta"))
+    if not any(k == "avvio_raccolta" for _, k in ev):
+        return None
+    out, inizio = [], None
+    for t, k in ev:
+        if k == "avvio_raccolta" and inizio is None:
+            inizio = t
+        elif k == "fine_raccolta" and inizio is not None:
+            out.append((inizio, t))
+            inizio = None
+    if inizio is not None:
+        out.append((inizio, max(end, inizio)))
+    return out          # estremi inclusi: gli istanti sono al secondo e «Chiudi» può cadere nello stesso secondo
+
+
 # ------------------------------------------------------------------------------------------- aggregazione
 def aggregate(inp: Ingresso, mappa: Optional[Mappa] = None) -> dict:
     """Funzione pura: stesso ingresso (e stessa mappatura) -> stesso JSON (senza sigilli)."""
@@ -277,6 +297,19 @@ def aggregate(inp: Ingresso, mappa: Optional[Mappa] = None) -> dict:
     if non_conformi:
         avvisi.append(f"{non_conformi} nomi di applicazione non conformi scartati (ammessi solo identificativi a-z0-9_)")
     eventi = [e for e in eventi if not (e.tipo == "app" and not e.app)]
+
+    # fuori dai periodi Avvia→Chiudi la raccolta non era attiva: evidenze (e stati di sessione) scritte da un processo
+    # di raccolta rimasto vivo (chiusura a un'ora scelta, giornata dimenticata oltre mezzanotte) non sono della giornata
+    periodi = periodi_raccolta(eventi, end)
+    if periodi is not None:
+        fuori_periodo = [e for e in eventi if e.ts >= start and not any(a <= e.ts <= b for a, b in periodi)
+                         and (e.tipo in EVIDENZE_RACCOLTE
+                              or (e.tipo == "sessione" and e.evento not in ("avvio_raccolta", "fine_raccolta")))]
+        if fuori_periodo:
+            avvisi.append(f"{len(fuori_periodo)} eventi registrati fuori dal periodo della giornata (prima di «Avvia» "
+                          "o dopo «Chiudi») scartati")
+            ids = {id(e) for e in fuori_periodo}
+            eventi = [e for e in eventi if id(e) not in ids]
 
     # pause della raccolta («Pausa raccolta»): nessun dato raccolto; eventi eventualmente presenti scartati
     pause = pause_raccolta(eventi, start, end)

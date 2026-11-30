@@ -45,6 +45,10 @@ async function configurazione(st) {
       return st.cfg;
     }
   } catch (_) { /* host assente */ }
+  // Host assente o risposta non valida: niente raccolta. Anche la configurazione in memoria passa a raccolta:false,
+  // altrimenti eseguiPasso (cfg = st.cfg || cfg) riprenderebbe quella vecchia con raccolta:true e continuerebbe a
+  // campionare. cfgTs non si aggiorna: al passo successivo si interroga di nuovo l'host.
+  if (st.cfg) st.cfg = { ...st.cfg, raccolta: false };
   return { siti: {}, esclusi: [], raccolta: false };
 }
 

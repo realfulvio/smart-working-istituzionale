@@ -193,11 +193,11 @@ def main():
     from verificatore.gui import Verificatore
     reg = os.path.join(tmp, "registro"); os.makedirs(reg)
     shutil.copy(os.path.join(base, "chiave", "pubblica.json"), os.path.join(reg, "PC-ESEMPIO.json"))
-    v = Verificatore(app, [reg], pdf_lun); app.update()
+    v = Verificatore(app, [reg], pdf_lun); v.attendi(); app.update()
     _foto_win(v.win, os.path.join(ns.uscita, "10_verificatore_valido.png"))
     falso = os.path.join(tmp, "manomesso.pdf")
     _manometti(pdf_lun, falso)
-    v.mostra(falso); app.update()
+    v.mostra(falso); v.attendi(); app.update()
     _foto_win(v.win, os.path.join(ns.uscita, "10b_verificatore_alterato.png"))
     v.win.destroy()
     # giornata precedente non chiusa (seconda postazione di esempio)

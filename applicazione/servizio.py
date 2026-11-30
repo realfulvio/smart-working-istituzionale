@@ -18,6 +18,7 @@ import datetime as dt
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -25,7 +26,7 @@ from aggregatore import aggrega, sigillo
 from aggregatore.modelli import CATEGORIE_MANUALI, CAMPI_SEGNALABILI, MAX_OSSERVAZIONI, Manuale, Segnalazione
 from collector import giornata as cg
 from collector.percorsi import Percorsi
-from collector.stato import FUSO, Stato
+from collector.stato import FUSO, Stato, sostituisci
 from redattore import fatti as mod_fatti
 from redattore import sintesi as mod_sintesi
 
@@ -46,9 +47,10 @@ def _ora_locale() -> dt.datetime:
 
 def _scrivi(path: str, obj) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(path + ".tmp", path)
+    sostituisci(tmp, path)
 
 
 def _leggi(path: str, predefinito=None):
@@ -109,7 +111,9 @@ def impostazioni_predefinite(base: str) -> dict:
     return {"modalita": MODALITA_PREDEFINITA, "server_ai": os.path.join(ai, "llama", exe), "modelli_ai": os.path.join(ai, "modelli"),
             "cache_ai": os.path.join(base, "cache_ai"), "thread_ai": 4, "profilo_ai": None,
             "cartella_pdf": os.path.join(cartella_documenti(), "Rendiconti lavoro agile"),
-            "profili_siti": [], "estensione_browser": False, "filigrana_pdf": None}
+            "profili_siti": [], "estensione_browser": False, "filigrana_pdf": None,
+            # avviso dall'icona se la giornata è ancora aperta a quest'ora (None: nessun promemoria serale)
+            "promemoria_chiusura": "19:30"}
 
 
 def carica_impostazioni(base: str, file_ced: str | None = None) -> dict:
@@ -122,6 +126,9 @@ def carica_impostazioni(base: str, file_ced: str | None = None) -> dict:
                         for k, v in d.items() if k in imp})
     if imp["modalita"] not in ("consuntivo", "collector"):
         imp["modalita"] = MODALITA_PREDEFINITA
+    if imp["promemoria_chiusura"] is not None and not (isinstance(imp["promemoria_chiusura"], str)
+                                                       and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", imp["promemoria_chiusura"])):
+        imp["promemoria_chiusura"] = "19:30"
     # N6: config/app.json del pacchetto indica %LOCALAPPDATA%\\Programs\\RendicontoSW\\ai; se lì non c'è ma
     # l'assistente è accanto all'eseguibile installato (altra -Destinazione), si usa quello
     acc = _ai_accanto()
@@ -231,22 +238,13 @@ class Servizio:
         "da_confermare": [giorni chiusi ma non confermati], "oggi_concluso": bool}"""
         st, oggi = Stato(self.p), self.adesso().date().isoformat()
         g = st.giornata()
-        fin_oggi = self._f_finale(oggi)
-        pdf_oggi = None
-        if os.path.exists(fin_oggi):
-            try:
-                d = _leggi(fin_oggi, {})
-                cod = ((d.get("integrita") or {}).get("sigillo_finale") or {}).get("codice")
-                if cod:
-                    cand = os.path.join(self.imp["cartella_pdf"], f"Resoconto_{oggi}_{cod}.pdf")
-                    if os.path.exists(cand):
-                        pdf_oggi = cand
-            except Exception:  # noqa: BLE001
-                pdf_oggi = None
         out = {"fase": "da_avviare", "giorno": oggi, "avvio": None, "precedente_aperto": None,
                "da_confermare": self.giorni_da_confermare(),
-               # «salvato» solo se esiste il PDF: un JSON finale senza PDF (errore in creazione) resta da confermare
-               "oggi_concluso": pdf_oggi is not None, "modalita": self.imp["modalita"]}
+               # «salvato» se c'è il JSON finale sigillato: conferma() lo scrive solo DOPO aver creato il PDF (un errore
+               # nel PDF lascia la giornata da confermare, collaudo ALFA B2). Non dipende più dal PDF nella cartella:
+               # se il dipendente lo sposta o rinomina la giornata non torna «da confermare» (si ricrea da
+               # «Resoconti salvati»).
+               "oggi_concluso": self._confermato(oggi), "modalita": self.imp["modalita"]}
         if cg.chiusura_da_completare(self.p, g):
             # collaudo ALFA3 N2: giornata fermata ma senza JSON (errore in chiusura): resta visibile con «Riprova»
             out.update(fase="chiusura_da_completare", giorno=g["giorno"], avvio=g["fasi"][0].get("avvio"),
@@ -267,20 +265,14 @@ class Servizio:
         return out
 
     def giorni_da_confermare(self) -> list[str]:
-        """Giorni con JSON tecnico ma senza PDF sigillato (finale assente, o finale senza PDF — collaudo ALFA B2)."""
-        out = []
-        for f in sorted(glob.glob(os.path.join(self.p.giorni, "*.json"))):
-            g = os.path.basename(f)[:-5]
-            fin = self._f_finale(g)
-            if not os.path.exists(fin):
-                out.append(g)
-                continue
-            d = _leggi(fin, {})
-            cod = ((d.get("integrita") or {}).get("sigillo_finale") or {}).get("codice")
-            pdf = os.path.join(self.imp["cartella_pdf"], f"Resoconto_{g}_{cod}.pdf") if cod else None
-            if not pdf or not os.path.exists(pdf):
-                out.append(g)
-        return out
+        """Giorni con JSON tecnico ma senza resoconto confermato (JSON finale sigillato assente)."""
+        return [os.path.basename(f)[:-5] for f in sorted(glob.glob(os.path.join(self.p.giorni, "*.json")))
+                if not self._confermato(os.path.basename(f)[:-5])]
+
+    def _confermato(self, g: str) -> bool:
+        """True se esiste il JSON finale della giornata con il sigillo finale (scritto solo dopo il PDF)."""
+        d = _leggi(self._f_finale(g), {})
+        return isinstance(d, dict) and bool(((d.get("integrita") or {}).get("sigillo_finale") or {}).get("codice"))
 
     # -------------------------------------------------------------------------- avvio/pausa
     def _collector(self) -> bool:
@@ -359,16 +351,48 @@ class Servizio:
         avvio = dt.datetime.fromisoformat(g["fasi"][0]["avvio"])
         ultimi = [dt.datetime.fromisoformat(x) for f in g["fasi"] for k, x in f.items() if k in ("avvio", "pausa")]
         fine_giorno = dt.datetime.combine(avvio.date() + dt.timedelta(days=1), dt.time(0), FUSO())
-        ultima = None
+        ultima, fine_ultima = None, None
         try:
-            letto = self._lettore_consuntivo()(avvio.date())
-            ts = [t for _, t, _ in letto.get("eventi", []) if avvio <= t < fine_giorno]
-            ultima = max(ts) if ts else None
+            if self._collector():
+                ultima = self._ultima_attivita_raccolta(g, avvio, fine_giorno)
+                if ultima is not None:
+                    # l'evento segna il primo input della fascia: l'attività può arrivare fino alla fine della fascia
+                    epoch = int(ultima.timestamp())
+                    fine_fascia = dt.datetime.fromtimestamp(epoch - epoch % (aggrega.FASCIA_MIN * 60)
+                                                            + aggrega.FASCIA_MIN * 60, FUSO())
+                    fine_ultima = min(fine_fascia, fine_giorno - dt.timedelta(minutes=1), self.adesso())
+            else:
+                letto = self._lettore_consuntivo()(avvio.date())
+                ts = [t for _, t, _ in letto.get("eventi", []) if avvio <= t < fine_giorno]
+                ultima = max(ts) if ts else None
+                fine_ultima = ultima
         except Exception:   # noqa: BLE001 - la proposta resta quella dei soli eventi dei pulsanti
-            ultima = None
-        proposta = max([x for x in ultimi + ([ultima] if ultima else [])])
+            ultima, fine_ultima = None, None
+        proposta = max(ultimi + ([fine_ultima] if fine_ultima else []))
         return {"giorno": g["giorno"], "avvio": avvio.isoformat(), "ultima_attivita": ultima.isoformat() if ultima else None,
                 "fine_proposta": proposta.isoformat()}
+
+    def _ultima_attivita_raccolta(self, g: dict, avvio: dt.datetime, fine_giorno: dt.datetime) -> dt.datetime | None:
+        """Ultimo segnale di attività (input, programma dell'elenco) registrato dal collector nel giorno della giornata
+        rimasta aperta, solo nei periodi di raccolta attiva (escluse le pause). Legge solo il raw locale."""
+        from collector.stato import intervalli_attivi
+        periodi = intervalli_attivi(g, self.adesso())
+        path = self.p.raw_giorno(avvio.date().isoformat())
+        if not os.path.isfile(path):
+            return None
+        ultima = None
+        with open(path, encoding="utf-8") as f:
+            for riga in f:
+                try:
+                    r = json.loads(riga)
+                    if r.get("tipo") not in ("attivita", "app", "web"):
+                        continue
+                    t = dt.datetime.fromisoformat(r["ts"])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if avvio <= t < fine_giorno and any(a <= t <= b for a, b in periodi) and (ultima is None or t > ultima):
+                    ultima = t
+        return ultima
 
     def _argomenti_chiusura(self) -> dict:
         return {"sigillo": True,

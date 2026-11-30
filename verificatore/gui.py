@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import tkinter as tk
 from tkinter import filedialog
 
 from applicazione import tema
-from applicazione.tema import C, F, Bottone, Scheda, etichetta, percorso_breve, px
+from applicazione.tema import C, F, Bottone, Scheda, etichetta, percorso_breve, px, scatti_rotella  # noqa: F401
 from resoconto.formati import data_lunga
 from resoconto.verifica import verifica_file
 
@@ -25,21 +26,6 @@ SPIEGAZIONE = {
     "ALTERATO": "Il resoconto è stato modificato dopo il sigillo, oppure il testo del PDF non corrisponde ai dati: "
                 "non va accettato.",
     "NON SIGILLATO": "Il resoconto non è stato confermato e sigillato dal dipendente (o manca il file dati allegato)."}
-
-
-def scatti_rotella(e) -> int:
-    """Scatti della rotella: Windows/macOS delta multipli di 120 (anche frazioni dai touchpad: almeno 1 scatto),
-    X11 Button-4 (su) / Button-5 (giù)."""
-    num = getattr(e, "num", None)
-    if num == 4:
-        return -1
-    if num == 5:
-        return 1
-    d = int(getattr(e, "delta", 0) or 0)
-    if d == 0:
-        return 0
-    n = int(-d / 120)
-    return n if n else (-1 if d > 0 else 1)
 
 
 class Verificatore:
@@ -59,6 +45,8 @@ class Verificatore:
         self.win.geometry(f"{px(780)}x{px(700)}")
         self.win.minsize(px(640), px(560))
         self.chiavi = [c for c in (chiavi or []) if c]
+        self._turno = 0                 # ogni verifica ha un numero: un esito arrivato tardi per un altro file si scarta
+        self.in_corso = False
         t = tk.Frame(self.win, bg=C["primary"], height=px(56)); t.pack(fill="x"); t.pack_propagate(False)
         from resoconto import ente
         identity = ente.carica()
@@ -90,6 +78,8 @@ class Verificatore:
 
     def mostra(self, file=None):
         self.file = file
+        self._turno += 1
+        self.in_corso = False
         for w in self.corpo.winfo_children():
             w.destroy()
         sc = Scheda(self.corpo); sc.pack(fill="both", expand=True)
@@ -106,7 +96,50 @@ class Verificatore:
                          "dipendente) e confronta il testo di ogni pagina con i dati sigillati.", 14,
                       colore=C["muted"], wrap=660).pack(anchor="w", pady=(px(6), 0))
             return
-        r = verifica_file(file, self.chiavi)
+        # la verifica rigenera il PDF (testo e grafica): su un PC lento richiede qualche secondo, quindi gira in un
+        # thread e la finestra resta reattiva
+        attesa = [etichetta(p, "Verifica in corso…", 16, "semi", colore=C["dark"]),
+                  etichetta(p, os.path.basename(file), 13, colore=C["muted"])]
+        attesa[0].pack(anchor="w")
+        attesa[1].pack(anchor="w", pady=(px(4), 0))
+        turno, chiavi, esito = self._turno, list(self.chiavi), {}
+        self.in_corso = True
+
+        def lavoro():
+            try:
+                esito["r"] = verifica_file(file, chiavi)
+            except Exception as e:   # noqa: BLE001 - mai un'eccezione silenziosa: diventa un esito ALTERATO
+                esito["r"] = {"file": file, "tipo": "pdf" if file.lower().endswith(".pdf") else "json",
+                              "esito": "ALTERATO", "motivi": [f"verifica non riuscita ({type(e).__name__})"]}
+
+        th = threading.Thread(target=lavoro, daemon=True)
+        th.start()
+
+        def controlla():
+            if turno != self._turno:
+                return
+            try:
+                if th.is_alive():
+                    self.win.after(50, controlla)
+                    return
+                self.in_corso = False
+                for w in attesa:
+                    w.destroy()
+                self._mostra_esito(p, file, esito["r"])
+            except tk.TclError:          # finestra chiusa durante la verifica
+                self.in_corso = False
+        self.win.after(50, controlla)
+
+    def attendi(self, massimo_s: float = 60):
+        """Attende la fine della verifica in corso (test e uso da riga di comando)."""
+        import time
+        fine = time.monotonic() + massimo_s
+        while self.in_corso and time.monotonic() < fine:
+            self.win.update()
+            time.sleep(0.02)
+        self.win.update()
+
+    def _mostra_esito(self, p, file, r):
         self.risultato = r
         fg, bg, sim = COLORI.get(r["esito"], COLORI["ALTERATO"])
         top = tk.Frame(p, bg="white"); top.pack(fill="x")

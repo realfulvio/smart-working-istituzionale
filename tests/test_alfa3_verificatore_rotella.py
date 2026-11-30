@@ -33,6 +33,7 @@ def _verificatore(root, monkeypatch, motivi):
         "esito": "ALTERATO", "tipo": "pdf", "giorno": "2026-10-06", "dipendente": "Mario Rossi", "codice": "ABCD",
         "testo_pdf": "non corrispondente", "sigilli": {}, "motivi": motivi})
     v = Verificatore(root, chiavi=[], file="/tmp/finto.pdf")
+    v.attendi()                      # la verifica gira in un thread
     v.win.deiconify()
     v.win.update()
     return v

@@ -24,9 +24,36 @@ AVVISO_CHIUSURA_PAUSA = ("La giornata è in pausa", "Hai chiuso la finestra: la 
                          "raccoglie nulla. Riapri da qui quando riprendi.")
 AVVISO_RIAGGANCIO = ("Giornata ripresa", "La giornata avviata alle {ora} era ancora in corso: dopo il riavvio di "
                      "Windows la raccolta riprende da adesso. Pausa o Chiudi giornata dal menu di questa icona.")
+AVVISO_SERA = ("La giornata è ancora aperta", "La giornata avviata alle {ora} è ancora in corso. Se hai finito, "
+               "chiudila dal menu di questa icona; altrimenti ignora questo avviso.")
+AVVISO_DIMENTICATA = ("Giornata precedente ancora aperta", "La giornata di {giorno} non è stata chiusa. Apri il "
+                      "programma per chiuderla all'ora in cui hai finito.")
 
 
 # ------------------------------------------------------------------------------------------------ logica pura
+def promemoria(st: dict, adesso, ora_sera: str | None, gia: set):
+    """Promemoria di chiusura (al più uno per giornata e per tipo, chiavi in «gia»): giornata ancora aperta la sera
+    (ora_sera «HH:MM», None = disattivato) oppure giornata di un giorno precedente rimasta aperta.
+    Restituisce (chiave, titolo, testo) oppure None. Funzione pura, collaudabile senza Windows."""
+    if not st or st.get("fase") not in ("in_corso", "in_pausa") or not st.get("giorno"):
+        return None
+    ora = (st.get("avvio") or "")[11:16]
+    if st["giorno"] != adesso.date().isoformat():
+        chiave = ("precedente", st["giorno"])
+        try:
+            from resoconto.formati import data_lunga
+            giorno = data_lunga(st["giorno"])
+        except Exception:   # noqa: BLE001
+            giorno = st["giorno"]
+        voce = (AVVISO_DIMENTICATA[0], AVVISO_DIMENTICATA[1].format(giorno=giorno))
+    elif ora_sera and adesso.strftime("%H:%M") >= ora_sera:
+        chiave = ("sera", st["giorno"])
+        voce = (AVVISO_SERA[0], AVVISO_SERA[1].format(ora=ora))
+    else:
+        return None
+    return None if chiave in gia else (chiave, *voce)
+
+
 def stato_icona(fase: str | None) -> str:
     return {"in_corso": "attiva", "in_pausa": "pausa"}.get(fase or "", "nessuna")
 

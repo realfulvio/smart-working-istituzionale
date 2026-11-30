@@ -216,7 +216,8 @@ def termina_llama_orfani(server: str, esclusi: set[int] | None = None) -> list[i
             continue
         try:
             if sys.platform == "win32":
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False)
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False,
+                               creationflags=0x08000000)          # CREATE_NO_WINDOW: niente console che lampeggia
             else:
                 os.kill(pid, 15)
                 for _ in range(20):

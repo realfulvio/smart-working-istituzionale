@@ -1,6 +1,7 @@
 cryptography>=42
 jsonschema>=4.20
-reportlab>=4.2      # PDF del resoconto (M7)
+reportlab==5.0.1    # PDF del resoconto (M7). Versione ESATTA: il Verificatore confronta la grafica solo con la stessa
+                    # versione di ReportLab; cambiarla fa scendere i PDF già emessi da VALIDO a INTEGRO
 pypdf>=5            # allegato JSON nel PDF e verificatore (M7)
 pytest>=8
 pywin32; sys_platform == "win32"

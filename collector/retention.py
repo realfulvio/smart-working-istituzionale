@@ -26,6 +26,17 @@ def marca_nuova(p, giorno):
         marker.write_text(json.dumps({"giorno": giorno, "schema": "rendiconto-sw/giornaliero/5"}), encoding="utf-8")
 
 
+def marca_giorno(p, giorno):
+    """Marca per la retention un giorno successivo di una giornata a cavallo della mezzanotte: il suo grezzo nasce
+    dalla giornata stessa (marca_nuova lo salterebbe perché il file esiste già)."""
+    dt.date.fromisoformat(giorno)
+    folder = Path(p.base).resolve() / "retention"
+    folder.mkdir(parents=True, exist_ok=True)
+    marker = folder / f"{giorno}.json"
+    if not marker.exists():
+        marker.write_text(json.dumps({"giorno": giorno, "schema": "rendiconto-sw/giornaliero/5"}), encoding="utf-8")
+
+
 def applica(p, oggi=None, policy=None, confermati=None, esegui=False):
     """Anteprima di default. Esecuzione solo dopo conferma, con policy validata dal CED.
 

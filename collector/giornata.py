@@ -142,6 +142,12 @@ def _ferma(p: Percorsi, st: Stato, comando: str, t: dt.datetime):
         if _attendi_fine(st):
             return
         st.log(f"il processo di raccolta non ha risposto al comando {comando}")
+        # se resta vivo continua a scrivere eventi dopo Pausa/Chiudi e un nuovo «Avvia» risulta «già in corso»
+        from .stato import termina_processo
+        pid = st.demone().get("pid", 0)
+        if termina_processo(pid):
+            st.demone_terminato(f"terminato dopo il comando {comando} senza risposta")
+            st.log(f"processo di raccolta {pid} terminato")
     # processo non attivo (o bloccato): l'evento lo scrive la riga di comando
     st.cancella_comando()
     reg = Registro(p)
@@ -186,6 +192,14 @@ def _righe(path: str) -> list[dict]:
         return []
     with open(path, encoding="utf-8") as f:
         return [json.loads(r) for r in f.read().splitlines() if r.strip() and not r.lstrip().startswith("#")]
+
+
+def _ha_evidenze(path: str) -> bool:
+    """True se il grezzo del giorno contiene almeno un segnale di attività (input, programma, sito)."""
+    try:
+        return any(r.get("tipo") in ("attivita", "app", "web") for r in _righe(path))
+    except (OSError, ValueError):
+        return True          # nel dubbio il giorno si tratta come gli altri
 
 
 def giorni_della_giornata(primo: str, ultimo: dt.date) -> list[str]:
@@ -333,11 +347,20 @@ def _completa(p: Percorsi, st: Stato, g: dict, t: dt.datetime, sigillo, profili,
         avvisi.append("estensione del browser attiva ma non installata: siti dall'estensione non letti")
         st.log(avvisi[-1])
     giorni = giorni_della_giornata(g["giorno"], t.date())
-    copie, scritti = {}, []
+    copie, scritti, saltati = {}, [], []
     try:
         for giorno in giorni:
             copie[giorno] = _copia_raw(p, giorno)
-        for giorno in giorni:
+        for i, giorno in enumerate(giorni):
+            if 0 < i < len(giorni) - 1 and not _ha_evidenze(p.raw_giorno(giorno)):
+                # giornata dimenticata aperta su più giorni (es. il fine settimana): un giorno intermedio senza alcun
+                # segnale di attività non produce un resoconto «da confermare»; i suoi eventi di sessione servono
+                # solo allo stato iniziale del giorno dopo
+                inizio_g = dt.datetime.combine(dt.date.fromisoformat(giorno), dt.time(0), FUSO())
+                riporto += [r for r in _righe(p.raw_giorno(giorno)) if r.get("tipo") in ("sessione", "raccolta")
+                            and dt.datetime.fromisoformat(r["ts"]) >= inizio_g]
+                saltati.append(giorno)
+                continue
             extra = {}
             if lettore is not None:
                 letto = lettore(dt.date.fromisoformat(giorno))
@@ -420,4 +443,11 @@ def _completa(p: Percorsi, st: Stato, g: dict, t: dt.datetime, sigillo, profili,
             os.remove(copia)
         except OSError:
             pass
-    return {**esiti[0], "giorni": esiti, "avvisi": avvisi}
+    from .retention import marca_giorno
+    for e in esiti[1:]:
+        # i giorni successivi di una giornata a cavallo della mezzanotte: il loro grezzo nasce da questa giornata
+        marca_giorno(p, e["giorno"])
+    if saltati:
+        avvisi.append("nessuna attività rilevata il " + ", ".join(saltati) + ": per questi giorni non c'è un resoconto")
+        st.log(avvisi[-1])
+    return {**esiti[0], "giorni": esiti, "avvisi": avvisi, "giorni_senza_attivita": saltati}
