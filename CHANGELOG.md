@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.0.4 — 30/11/2026
+
+Correzioni dalla revisione del codice del 30/11/2026. Nuovi test in `tests/test_correzioni_504.py`, `tests/test_gui.py` e `tests/js/test_background.js`.
+
+- **Giornata dimenticata**: la proposta di chiusura all'ora scelta non compariva mai (`gui.vai_oggi` richiedeva la fase «da_avviare», che con una giornata aperta non si verifica). Ora compare una volta all'apertura, e «Chiudi e rivedi» e «Chiudi giornata» dall'icona portano alla scelta dell'ora. In modalità collector l'ora proposta è la fine della fascia dell'ultimo segnale di attività registrato.
+- **Aggregatore**: le evidenze (e gli eventi di sessione) fuori dai periodi «avvio_raccolta» → «fine_raccolta» sono scartate con un avviso. Prima un processo di raccolta rimasto acceso dopo l'ora di chiusura scelta, o oltre la mezzanotte, faceva comparire attività dopo «Chiudi» o prima di «Avvia». Nessun filtro per i raw senza «avvio_raccolta» (formati M1).
+- **Più giorni**: i giorni intermedi senza alcun segnale di attività (es. il fine settimana di una giornata dimenticata) non producono un JSON da confermare; i loro eventi di sessione restano per lo stato del giorno dopo. I giorni successivi di una giornata a cavallo della mezzanotte sono marcati per la retention.
+- **Oggi concluso**: dipende dal JSON finale sigillato (scritto solo dopo il PDF), non più dalla presenza del PDF nella cartella.
+- **Processo di raccolta che non risponde** a Pausa/Chiudi entro 30 s: viene terminato (prima restava vivo e un nuovo «Avvia» risultava «già in corso»).
+- **Salvataggi** dello stato e dei file JSON: file temporaneo per processo e nuovi tentativi se Windows rifiuta la sostituzione (file aperto da un altro processo).
+- **Rotella** del touchpad nelle schermate a scorrimento (`tema.scatti_rotella`, già usata dal Verificatore).
+- **Promemoria serale** dall'icona nell'area di notifica (`promemoria_chiusura`, predefinito 19:30) e all'apertura con una giornata precedente ancora aperta.
+- **Verificatore**: il controllo gira in un thread, la finestra resta reattiva.
+- `requirements.txt`: ReportLab bloccato a 5.0.1 (il confronto grafico richiede la stessa versione); `taskkill` dei llama-server orfani senza finestra di console.
+- Estensione del browser (disattivata nel prodotto): con l'host assente non riprende più la configurazione vecchia con raccolta attiva.
+- Versione del programma 5.0.4; impaginatore PDF invariato (5.0.0).
+
 ## 5.0.3 — 15/10/2026
 
 - **Timeline della giornata in corso**: l'anteprima dei segnali rilevati (attività al computer e programmi) non compariva mai, perché il file dei dati grezzi riceve il record «meta» solo alla chiusura e l'anteprima lo richiedeva. Ora ne usa uno minimo, senza leggere i dati tecnici della postazione e senza scrivere nulla. Nuovo test in `tests/test_anteprima.py`.

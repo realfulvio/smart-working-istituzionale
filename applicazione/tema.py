@@ -353,12 +353,28 @@ class Scorrevole(tk.Frame):
 
     def _ruota(self, on):
         if on:
-            self.cv.bind_all("<MouseWheel>", lambda e: self.cv.yview_scroll(int(-e.delta / 120), "units"))
+            # scatti_rotella: con un touchpad di precisione delta < 120 e int(-delta/120) valeva 0 (nessuno scorrimento)
+            self.cv.bind_all("<MouseWheel>", lambda e: self.cv.yview_scroll(scatti_rotella(e), "units"))
             self.cv.bind_all("<Button-4>", lambda e: self.cv.yview_scroll(-2, "units"))
             self.cv.bind_all("<Button-5>", lambda e: self.cv.yview_scroll(2, "units"))
         else:
             for k in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 self.cv.unbind_all(k)
+
+
+def scatti_rotella(e) -> int:
+    """Scatti della rotella: Windows/macOS delta multipli di 120 (anche frazioni dai touchpad: almeno 1 scatto),
+    X11 Button-4 (su) / Button-5 (giù)."""
+    num = getattr(e, "num", None)
+    if num == 4:
+        return -1
+    if num == 5:
+        return 1
+    d = int(getattr(e, "delta", 0) or 0)
+    if d == 0:
+        return 0
+    n = int(-d / 120)
+    return n if n else (-1 if d > 0 else 1)
 
 
 def _hm(s: str) -> int:

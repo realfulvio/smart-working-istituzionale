@@ -43,6 +43,7 @@ def test_motivi_hanno_scrollbar_visibile_con_tre_voci(root, monkeypatch):
 
     monkeypatch.setattr("verificatore.gui.verifica_file", fake_verifica)
     v = Verificatore(root, chiavi=[], file="/tmp/fake.pdf")
+    v.attendi()                      # la verifica gira in un thread
     # cerca la Scrollbar nel corpo
     scrollbars = []
     canvases = []

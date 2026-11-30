@@ -71,7 +71,7 @@ def test_flusso_a_video(tmp_path, monkeypatch):
         assert s.resoconti_salvati()[0]["pdf"]
         app.mostra_informazioni(); app.update()
         app.vai_salvati(); app.vai_aiuto(); app.update()
-        v = app.apri_verificatore(); v.mostra(s.resoconti_salvati()[0]["pdf"]); app.update()
+        v = app.apri_verificatore(); v.mostra(s.resoconti_salvati()[0]["pdf"]); v.attendi(); app.update()
         assert v.risultato["esito"] in ("VALIDO", "INTEGRO")
     finally:
         app.destroy()
@@ -138,3 +138,42 @@ def test_logo_appartiene_al_proprio_interprete(tmp_path):
     finally:
         if app is not None: app.destroy()
         other.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="serve un display")
+def test_giornata_dimenticata_proposta_e_chiusura_all_ora_scelta(tmp_path, monkeypatch):
+    """Revisione 30/11/2026: con la giornata di un giorno precedente ancora aperta la proposta di chiusura all'ora
+    scelta compare (prima la condizione «fase da_avviare» non si verificava mai) e chiude un solo giorno."""
+    import tkinter as tk
+    from applicazione.gui import App
+    from applicazione.servizio import Servizio
+    from collector import giornata as cg
+    from tests.test_servizio import T, Orologio, G
+    import datetime as dt
+    oro = Orologio(T("08:00"))
+    monkeypatch.setattr(cg, "_adesso", oro)
+    imp = {"modalita": "consuntivo", "server_ai": "/x", "modelli_ai": "/x", "cache_ai": str(tmp_path / "c"), "thread_ai": 2,
+           "profilo_ai": None, "cartella_pdf": str(tmp_path / "pdf"), "profili_siti": [], "filigrana_pdf": "PROVA"}
+    s = Servizio(str(tmp_path / "b"), imp, adesso=oro)
+    s.registra_informativa("Rossi Maria (ESEMPIO)", "Tributi")
+    s.avvia()
+    oro.t = T("08:30", G + dt.timedelta(days=3))
+    try:
+        app = App(s)
+    except tk.TclError:
+        pytest.skip("display non utilizzabile")
+    try:
+        app.update()
+        assert app.velo is not None and getattr(app, "e_fine", None) is not None, "proposta di chiusura non mostrata"
+        app.chiudi_velo(); app.vai_oggi(); app.update()
+        assert app.velo is None                          # proposta una sola volta, poi resta la home
+        app.mostra_precedente(); app.update()
+        app.e_fine.delete(0, "end"); app.e_fine.insert(0, "17:30")
+        q = dt.datetime.combine(G, dt.time(17, 30), T("00:00").tzinfo)
+        app.azione_chiudi(q, False)
+        while app._occupato:
+            app.update(); app.after(50)
+        assert s.stato()["da_confermare"] == [G.isoformat()]
+        assert s.stato()["precedente_aperto"] is None
+    finally:
+        app.destroy()

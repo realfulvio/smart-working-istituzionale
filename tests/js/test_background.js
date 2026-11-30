@@ -134,6 +134,21 @@ function scheda(url, titolo) {
   assert.strictEqual(flush[0].sito, 'halley');
   assert.strictEqual(flush[0].campioni, 4);
 
+  // Host che non risponde con una configurazione in memoria scaduta (raccolta:true): niente campioni
+  const invio = globalThis.chrome.runtime.sendNativeMessage;
+  globalThis.chrome.runtime.sendNativeMessage = async () => { throw new Error('host assente'); };
+  store.cfg = { siti: cfg.siti, esclusi: cfg.esclusi, raccolta: true };
+  store.cfgTs = 0;
+  store.conteggi = {};
+  store.coda = [];
+  store.fascia = Math.floor(Date.UTC(2026, 9, 5, 8, 0, 0) / 1000);
+  finestra = scheda('https://gestionale.esempio.test/pratica/123', 'Pratica 123');
+  await bg.eseguiPasso();
+  await bg.eseguiPasso();
+  assert.deepStrictEqual(store.conteggi, {}, 'con host assente non si campiona');
+  assert.strictEqual(store.cfg.raccolta, false);
+  globalThis.chrome.runtime.sendNativeMessage = invio;
+
   Date.now = realeNow;
   console.log('OK');
 })().catch(e => { console.error(e); process.exit(1); });

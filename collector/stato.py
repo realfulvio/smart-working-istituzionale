@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import sys
+import time
 
 NOME_FUSO = "Europe/Rome"
 
@@ -37,11 +38,24 @@ def intervalli_attivi(g: dict, adesso: dt.datetime) -> list[tuple[dt.datetime, d
     return out
 
 
+def sostituisci(tmp: str, path: str, tentativi: int = 5, attesa_s: float = 0.1):
+    """os.replace con nuovi tentativi: su Windows la sostituzione fallisce (PermissionError) se in quell'istante un
+    altro processo ha il file aperto (l'icona nell'area di notifica che legge lo stato, l'antivirus)."""
+    for i in range(tentativi):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == tentativi - 1:
+                raise
+            time.sleep(attesa_s * (i + 1))
+
+
 def _scrivi_json(path: str, obj):
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"          # un file temporaneo per processo: due scritture non si mescolano
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    sostituisci(tmp, path)
 
 
 def _leggi_json(path: str):
@@ -50,6 +64,32 @@ def _leggi_json(path: str):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def termina_processo(pid: int) -> bool:
+    """Termina il processo di raccolta che non risponde ai comandi (solo se ancora attivo). True se terminato."""
+    if not pid or int(pid) == os.getpid() or not processo_attivo(pid):
+        return False
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            k = ctypes.WinDLL("kernel32")
+            k.OpenProcess.restype = ctypes.c_void_p
+            h = k.OpenProcess(0x0001 | 0x00100000, False, int(pid))        # PROCESS_TERMINATE | SYNCHRONIZE
+            if not h:
+                return False
+            try:
+                ok = bool(k.TerminateProcess(ctypes.c_void_p(h), 1))
+                if ok:
+                    k.WaitForSingleObject(ctypes.c_void_p(h), 5000)
+                return ok
+            finally:
+                k.CloseHandle(ctypes.c_void_p(h))
+        import signal
+        os.kill(int(pid), signal.SIGTERM)
+        return True
+    except OSError:
+        return False
 
 
 def processo_attivo(pid: int) -> bool:

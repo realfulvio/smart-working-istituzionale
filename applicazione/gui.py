@@ -168,6 +168,7 @@ class App(tk.Tk):
         self.after(100, self._coda)
         self.velo = None
         self._occupato = False
+        self._precedente_proposto = None     # giorno della giornata dimenticata già proposto (una volta per avvio)
         self._verificato_per = None
         self._voce_in_modifica = None
         self.ho_verificato = tk.BooleanVar(value=False)
@@ -212,7 +213,22 @@ class App(tk.Tk):
 
     def _ciclo_area_notifica(self):
         self._aggiorna_area_notifica()
+        self._promemoria_chiusura()
         self.after(15000, self._ciclo_area_notifica)
+
+    def _promemoria_chiusura(self):
+        """Avviso dall'icona se la giornata è ancora aperta la sera, o se è rimasta aperta dal giorno prima."""
+        if self.area is None or not self.area.visibile:
+            return
+        try:
+            from .area_notifica import promemoria
+            gia = self.__dict__.setdefault("_promemoria_dati", set())
+            p = promemoria(self.s.stato_breve(), self.s.adesso(), self.s.imp.get("promemoria_chiusura"), gia)
+            if p:
+                gia.add(p[0])
+                self.area.avviso(p[1], p[2])
+        except Exception:   # noqa: BLE001 - un promemoria non deve mai bloccare l'interfaccia
+            pass
 
     def mostra_finestra(self):
         self.deiconify()
@@ -265,6 +281,8 @@ class App(tk.Tk):
         if self.s.stato_breve()["fase"] not in ("in_corso", "in_pausa"):
             return self.vai_oggi()
         self.vai_oggi()
+        if self.s.stato()["precedente_aperto"]:
+            return self.mostra_precedente()      # giornata di un giorno precedente: si sceglie l'ora di fine
         sc = self.apri_velo(560)
         p = tk.Frame(sc, bg="white"); p.pack(fill="both", padx=px(28), pady=px(24))
         etichetta(p, f"Chiudere la giornata adesso, alle {self.s.adesso():%H:%M}?", 18, "bold", colore=C["dark"],
@@ -594,8 +612,11 @@ class App(tk.Tk):
         self._home(st)
         if self.s.serve_informativa():
             self.mostra_informativa()
-        elif st["precedente_aperto"] and st["fase"] == "da_avviare":
-            # Oltre mezzanotte con giornata ancora in corso: Pausa/Chiudi restano sulla home (stato in_corso).
+        elif st["precedente_aperto"] and self._precedente_proposto != st["precedente_aperto"]["giorno"]:
+            # Giornata di un giorno precedente rimasta aperta: lo stato resta «in corso/in pausa» (Pausa/Chiudi visibili
+            # sulla home), ma si propone una volta la chiusura all'ora scelta. Prima la condizione richiedeva
+            # fase «da_avviare», che con una giornata aperta non si verifica mai: la proposta non compariva.
+            self._precedente_proposto = st["precedente_aperto"]["giorno"]
             self.mostra_precedente()
         self._aggiorna_area_notifica()
 
@@ -661,7 +682,10 @@ class App(tk.Tk):
                 testo = (f"{oggi} · giornata in pausa dalle {(st.get('pausa_dalle') or '')[11:16]}. Durante la pausa "
                          "non viene contato nulla. Premi «Riprendi» quando torni al lavoro.")
             etichetta(sx, testo, 15, colore=C["tint"], wrap=500).pack(anchor="w")
-            Bottone(dx, "■   Chiudi e rivedi", lambda: self.azione_chiudi(genera=False), dim=16, padx=26, pady=12).pack(fill="x")
+            # giornata di un giorno precedente: si chiude scegliendo l'ora di fine (non «adesso», che la farebbe
+            # arrivare fino a oggi con un resoconto per ogni giorno di calendario)
+            chiudi_home = self.mostra_precedente if st.get("precedente_aperto") else lambda: self.azione_chiudi(genera=False)
+            Bottone(dx, "■   Chiudi e rivedi", chiudi_home, dim=16, padx=26, pady=12).pack(fill="x")
             rr = tk.Frame(dx, bg=C["dark"]); rr.pack(fill="x", pady=(px(10), 0))
             if fase == "in_corso":
                 Bottone(rr, "❚❚  Pausa", self.azione_pausa, "secondario").pack(side="left", fill="x", expand=True)
