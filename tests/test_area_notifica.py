@@ -368,14 +368,36 @@ def test_icone_multirisoluzione():
         assert [png for w, _, png in f if w == 256] == [True] and not any(png for w, _, png in f if w < 256)
 
 
+def _immagini_ico(path):
+    """[(lato, bpp, PNG?, contenuto)] di un .ico: i formati BMP byte per byte, il PNG (256 px) come pixel decodificati.
+    La compressione del PNG dipende dalla libreria zlib della piattaforma (stessi pixel, byte diversi tra Windows e
+    Linux anche con la stessa versione di Pillow): il confronto dei byte compressi falliva solo su Linux."""
+    import io
+    from PIL import Image
+    b = Path(path).read_bytes()
+    _, tipo, n = struct.unpack("<HHH", b[:6])
+    assert tipo == 1
+    out = []
+    for i in range(n):
+        w, h, _, _, _, bpp, size, off = struct.unpack("<BBBBHHII", b[6 + 16 * i:22 + 16 * i])
+        dati = b[off:off + size]
+        png = dati[:8] == b"\x89PNG\r\n\x1a\n"
+        if png:
+            im = Image.open(io.BytesIO(dati))
+            dati = (im.mode, im.size, im.convert("RGBA").tobytes())
+        out.append((w or 256, bpp, png, dati))
+    return out
+
+
 def test_icone_riproducibili_dai_token(tmp_path):
-    """Le icone neutre nel repository sono esattamente quelle del generatore con i token neutri."""
+    """Le icone neutre nel repository sono esattamente quelle del generatore con i token neutri (stessi formati e
+    stessi pixel; il PNG da 256 px si confronta decodificato, vedi _immagini_ico)."""
     import json
     from tools.crea_icone import NOMI, crea
     crea(tmp_path / "neutra", json.loads((RADICE / "config/design_tokens.json").read_text(encoding="utf-8-sig")))
     for nome in NOMI:
-        assert (tmp_path / "neutra" / f"{nome}.ico").read_bytes() == \
-            (RADICE / "applicazione/assets/icone" / f"{nome}.ico").read_bytes(), nome
+        assert _immagini_ico(tmp_path / "neutra" / f"{nome}.ico") == \
+            _immagini_ico(RADICE / "applicazione/assets/icone" / f"{nome}.ico"), nome
 
 
 def _overlay_di_prova(tmp_path):
